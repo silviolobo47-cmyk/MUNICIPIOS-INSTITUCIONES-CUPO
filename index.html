@@ -141,6 +141,11 @@
   }
   .warn-strip.amber{background:#FCEFD9;color:#8A5A00;}
   .warn-strip.red{background:var(--red-bg);color:var(--red);}
+  .obs-strip{
+    font-size:12px;padding:9px 16px;background:#EAF1F6;color:var(--blue-dark);
+    border-top:1px solid var(--line);line-height:1.4;
+  }
+  .obs-strip b{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:3px;opacity:.75;}
 
   .card.admin{cursor:pointer;}
   .card.admin:active{background:#FAFBFC;}
@@ -164,10 +169,11 @@
   .modal h3{margin:0 0 16px;font-size:16px;}
   .field{margin-bottom:14px;}
   .field label{font-size:12px;color:var(--ink-soft);display:block;margin-bottom:5px;}
-  .field input{
+  .field input, .field textarea{
     width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);
     font-size:15px;font-family:inherit;
   }
+  .field textarea{resize:vertical;min-height:70px;}
   .modal .actions{display:flex;gap:10px;margin-top:18px;}
   .modal .actions button{
     flex:1;padding:13px;border-radius:10px;border:none;font-size:14.5px;font-weight:600;cursor:pointer;
@@ -289,6 +295,7 @@ function renderTicket(body, data){
         </div>
       </div>
       ${warningHtml(data.ultima_presentacion)}
+      ${data.observaciones ? `<div class="obs-strip"><b>Observación de Sección Discapacidad</b>${data.observaciones}</div>` : ''}
     </div>
     <p style="font-size:11.5px;color:var(--ink-soft);text-align:center;margin-top:18px;">
       ${data.presentados_constancia}/${data.cupo_total} constancias — de ${data.pases_asignados || 20} pases totales asignados.
@@ -437,11 +444,14 @@ async function renderAdmin(){
           <div class="sub">Sección Discapacidad</div>
         </div>
       </div>
-      <div style="display:flex;gap:12px;align-items:center;">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
+        <button class="logout" id="export-btn">Exportar CSV</button>
         <button class="logout" id="historial-btn">Control mensual</button>
         <button class="logout" id="logout-btn">Salir</button>
       </div>
     </header>
+    <input type="text" id="buscador" placeholder="Buscar municipio o institución..."
+      style="width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);font-size:15px;font-family:inherit;margin-bottom:14px;background:#fff;">
     <div id="banner-slot"></div>
     <div id="list"></div>
     <button class="fab" id="add-btn">＋</button>`;
@@ -453,6 +463,8 @@ async function renderAdmin(){
   };
   document.getElementById('add-btn').onclick = ()=> openAddModal();
   document.getElementById('historial-btn').onclick = ()=> renderHistorial();
+  document.getElementById('export-btn').onclick = ()=> exportarCSV();
+  document.getElementById('buscador').oninput = (e)=> renderList(e.target.value);
 
   const list = document.getElementById('list');
   list.innerHTML = `<div class="empty">Cargando...</div>`;
@@ -466,6 +478,29 @@ async function renderAdmin(){
   }
 
   renderList();
+}
+
+// ============ EXPORTAR CSV ============
+function exportarCSV(){
+  const headers = ['Institución','Constancias presentadas','Cupo constancias','Pases asignados','Remanente','Código','Activo','Última presentación','Observaciones'];
+  const filas = municipios.map(m => [
+    m.municipio, m.presentados_constancia, m.cupo_total, m.pases_asignados || 20,
+    m.remanente, m.codigo || '', m.activo === false ? 'No' : 'Sí',
+    m.ultima_presentacion ? fmtDate(m.ultima_presentacion) : '',
+    (m.observaciones || '').replace(/[\r\n]+/g,' ')
+  ]);
+  const escape = (v) => `"${String(v).replace(/"/g,'""')}"`;
+  const csv = [headers, ...filas].map(fila => fila.map(escape).join(';')).join('\r\n');
+  const blob = new Blob(['\uFEFF' + csv], {type: 'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const fecha = new Date().toISOString().slice(0,10);
+  a.href = url;
+  a.download = `cupos_${fecha}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 // ============ CONTROL MENSUAL (historial) ============
@@ -519,13 +554,21 @@ async function renderHistorial(){
   }).join('');
 }
 
-function renderList(){
+function renderList(filtro){
   const list = document.getElementById('list');
-  const activos = municipios.filter(m=>m.activo !== false);
-  const inactivos = municipios.filter(m=>m.activo === false);
+  const term = (filtro || '').trim().toLowerCase();
+  const base = term
+    ? municipios.filter(m => m.municipio.toLowerCase().includes(term))
+    : municipios;
+  const activos = base.filter(m=>m.activo !== false);
+  const inactivos = base.filter(m=>m.activo === false);
 
   if(!municipios.length){
     list.innerHTML = `<div class="empty">Todavía no cargaste ningún municipio.<br>Tocá el botón ＋ para agregar el primero.</div>`;
+    return;
+  }
+  if(term && !base.length){
+    list.innerHTML = `<div class="empty">No se encontró ninguna institución con "${filtro}".</div>`;
     return;
   }
 
@@ -548,6 +591,7 @@ function renderList(){
           <div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">
             ${m.presentados_constancia}/${m.cupo_total} constancias — de ${m.pases_asignados || 20} pases asignados
           </div>
+          ${m.observaciones ? `<div style="font-size:11px;color:var(--blue);margin-top:4px;">📝 ${m.observaciones.length > 60 ? m.observaciones.slice(0,60)+'…' : m.observaciones}</div>` : ''}
         </div>
       </div>
       ${warningHtml(m.ultima_presentacion)}
@@ -601,6 +645,10 @@ function openEditModal(id){
         <label>Link de instalación para este municipio (les precarga su nombre, igual les va a pedir el código)</label>
         <input type="text" readonly value="${location.origin}${location.pathname}?municipio=${m.slug}" onclick="this.select()">
       </div>
+      <div class="field">
+        <label>Observación para esta institución (ellos SÍ la van a ver en su consulta)</label>
+        <textarea id="f-obs" placeholder="Ej: pendiente confirmar dirección, contactarse con la oficina...">${m.observaciones || ''}</textarea>
+      </div>
       <div class="actions">
         <button class="btn-ghost" id="cancel-btn">Cancelar</button>
         <button class="btn-primary" id="save-btn">Guardar</button>
@@ -633,8 +681,9 @@ function openEditModal(id){
     const presentados_constancia = parseInt(document.getElementById('f-pres').value)||0;
     const pases_asignados = parseInt(document.getElementById('f-pases').value)||20;
     const codigo = document.getElementById('f-codigo').value.trim();
+    const observaciones = document.getElementById('f-obs').value.trim();
     const updateData = {
-      cupo_total, presentados_constancia, pases_asignados, codigo, actualizado: new Date().toISOString()
+      cupo_total, presentados_constancia, pases_asignados, codigo, observaciones, actualizado: new Date().toISOString()
     };
     // Solo actualiza "última presentación" si realmente sumaron pases presentados
     if(presentados_constancia > m.presentados_constancia){
