@@ -317,24 +317,16 @@ function renderTicket(body, data){
 
 async function cargarObsDelMunicipio(nombreMunicipio){
   const listEl = document.getElementById('obs-personas-list');
-  const { data: tramitesRaw, error } = await sb.from('tramites')
-    .select('dni,nombre,tipo_tramite,fecha_tramite').eq('institucion', nombreMunicipio);
-  if(error || !tramitesRaw || !tramitesRaw.length) return;
-  const tramites = dedupePorDniUltimoTramite(tramitesRaw);
-  const dnis = tramites.map(t=>t.dni);
-  const { data: obsRows } = await sb.from('tramite_observaciones').select('dni,observacion').in('dni', dnis);
-  if(!obsRows || !obsRows.length) return;
-  const obsByDni = {};
-  obsRows.forEach(o=> obsByDni[o.dni] = o.observacion);
-  const conObs = tramites.filter(t=> obsByDni[t.dni]);
-  if(!conObs.length) return;
+  const { data: obsRows, error } = await sb.from('tramite_observaciones')
+    .select('dni,nombre,observacion').eq('institucion', nombreMunicipio);
+  if(error || !obsRows || !obsRows.length) return;
   listEl.innerHTML = `
     <div style="font-size:12.5px;font-weight:600;color:var(--ink);margin:16px 0 8px;">Observaciones registradas</div>
-    ${conObs.map(t=>`
+    ${obsRows.map(o=>`
       <div class="dni-card" style="margin-bottom:8px;">
-        <div class="dname">${escapeHtml(t.nombre||'')}</div>
-        <div class="dmeta">DNI ${t.dni}${t.tipo_tramite? ' · '+escapeHtml(t.tipo_tramite):''}</div>
-        <div class="dobs-note"><b>Observación</b>${escapeHtml(obsByDni[t.dni])}</div>
+        <div class="dname">${escapeHtml(o.nombre||'')}</div>
+        <div class="dmeta">DNI ${o.dni}</div>
+        <div class="dobs-note"><b>Observación</b>${escapeHtml(o.observacion)}</div>
       </div>`).join('')}`;
 }
 
@@ -674,7 +666,7 @@ function dedupePorDniUltimoTramite(tramites){
 
 let dniObsCache = {};
 
-async function buscarDniEnModal(){
+async function buscarDniEnModal(institucionActual){
   const dni = document.getElementById('f-dni-search').value.trim().replace(/[^0-9]/g,'');
   const resultsEl = document.getElementById('dni-search-results');
   if(!dni){ resultsEl.innerHTML = ''; return; }
@@ -692,7 +684,7 @@ async function buscarDniEnModal(){
   dniObsCache = {};
   (obsRows||[]).forEach(o=> dniObsCache[o.dni] = o);
   resultsEl.innerHTML = tramites.map(t=> renderDniCard(t, dniObsCache[t.dni])).join('');
-  tramites.forEach(t=> attachDniCardHandlers(t.dni, t.nombre));
+  tramites.forEach(t=> attachDniCardHandlers(t.dni, t.nombre, institucionActual));
 }
 
 function renderDniCard(t, obs){
@@ -708,16 +700,16 @@ function renderDniCard(t, obs){
     </div>`;
 }
 
-function attachDniCardHandlers(dni, nombre){
+function attachDniCardHandlers(dni, nombre, institucionActual){
   const addBtn = document.getElementById('dobs-add-'+dni);
-  if(addBtn) addBtn.onclick = ()=> mostrarFormObs(dni, nombre);
+  if(addBtn) addBtn.onclick = ()=> mostrarFormObs(dni, nombre, institucionActual);
   const editBtn = document.getElementById('dobs-edit-'+dni);
-  if(editBtn) editBtn.onclick = ()=> mostrarFormObs(dni, nombre, (dniObsCache[dni]||{}).observacion);
+  if(editBtn) editBtn.onclick = ()=> mostrarFormObs(dni, nombre, institucionActual, (dniObsCache[dni]||{}).observacion);
   const clearBtn = document.getElementById('dobs-clear-'+dni);
-  if(clearBtn) clearBtn.onclick = ()=> quitarDniObs(dni);
+  if(clearBtn) clearBtn.onclick = ()=> quitarDniObs(dni, institucionActual);
 }
 
-function mostrarFormObs(dni, nombre, actual){
+function mostrarFormObs(dni, nombre, institucionActual, actual){
   const card = document.getElementById('dni-card-'+dni);
   const quick = ['Falta pase anterior','Falta denuncia policial'];
   const existing = card.querySelector('.dobs-note, .dobs-form, button');
@@ -729,14 +721,14 @@ function mostrarFormObs(dni, nombre, actual){
     <textarea id="dobs-txt-${dni}" placeholder="Observación para esta persona...">${escapeHtml(actual||'')}</textarea>
     <button class="dobs-save" id="dobs-save-${dni}" type="button">Guardar observación</button>`;
   card.appendChild(form);
-  document.getElementById('dobs-save-'+dni).onclick = ()=> guardarDniObs(dni, nombre);
+  document.getElementById('dobs-save-'+dni).onclick = ()=> guardarDniObs(dni, nombre, institucionActual);
 }
 
-async function guardarDniObs(dni, nombre){
+async function guardarDniObs(dni, nombre, institucionActual){
   const texto = document.getElementById('dobs-txt-'+dni).value.trim();
   if(!texto) return;
   const { error } = await sb.from('tramite_observaciones').upsert({
-    dni, nombre, observacion: texto, actualizado: new Date().toISOString()
+    dni, nombre, observacion: texto, institucion: institucionActual || null, actualizado: new Date().toISOString()
   }, { onConflict: 'dni' });
   if(error){
     alert('No se pudo guardar la observación. Revisá que la tabla "tramite_observaciones" exista en Supabase.\n\nDetalle: ' + error.message);
@@ -746,10 +738,10 @@ async function guardarDniObs(dni, nombre){
   const card = document.getElementById('dni-card-'+dni);
   const t = { dni, nombre, tipo_tramite: card.dataset.tipo||'', institucion: card.dataset.inst||'' };
   card.outerHTML = renderDniCard(t, dniObsCache[dni]);
-  attachDniCardHandlers(dni, nombre);
+  attachDniCardHandlers(dni, nombre, institucionActual);
 }
 
-async function quitarDniObs(dni){
+async function quitarDniObs(dni, institucionActual){
   if(!confirm('¿Quitar esta observación?')) return;
   const { error } = await sb.from('tramite_observaciones').delete().eq('dni', dni);
   if(error){
@@ -757,8 +749,9 @@ async function quitarDniObs(dni){
     return;
   }
   delete dniObsCache[dni];
-  buscarDniEnModal();
+  buscarDniEnModal(institucionActual);
 }
+
 
 function openEditModal(id){
   const m = municipios.find(x=>String(x.id)===String(id));
@@ -818,8 +811,8 @@ function openEditModal(id){
   document.body.appendChild(bg);
   bg.onclick = (e)=>{ if(e.target===bg) bg.remove(); };
   document.getElementById('cancel-btn').onclick = ()=> bg.remove();
-  document.getElementById('btn-dni-search').onclick = ()=> buscarDniEnModal();
-  document.getElementById('f-dni-search').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); buscarDniEnModal(); } });
+  document.getElementById('btn-dni-search').onclick = ()=> buscarDniEnModal(m.municipio);
+  document.getElementById('f-dni-search').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); buscarDniEnModal(m.municipio); } });
 
   if(m.activo === false){
     document.getElementById('reactivar-btn').onclick = async ()=>{
