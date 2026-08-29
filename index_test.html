@@ -310,7 +310,31 @@ function renderTicket(body, data){
     </div>
     <p style="font-size:11.5px;color:var(--ink-soft);text-align:center;margin-top:18px;">
       ${data.presentados_constancia}/${data.cupo_total} constancias — de ${data.pases_asignados || 20} pases totales asignados.
-    </p>`;
+    </p>
+    <div id="obs-personas-list"></div>`;
+  cargarObsDelMunicipio(data.municipio);
+}
+
+async function cargarObsDelMunicipio(nombreMunicipio){
+  const listEl = document.getElementById('obs-personas-list');
+  const { data: tramites, error } = await sb.from('tramites')
+    .select('dni,nombre,tipo_tramite').eq('institucion', nombreMunicipio);
+  if(error || !tramites || !tramites.length) return;
+  const dnis = tramites.map(t=>t.dni);
+  const { data: obsRows } = await sb.from('tramite_observaciones').select('dni,observacion').in('dni', dnis);
+  if(!obsRows || !obsRows.length) return;
+  const obsByDni = {};
+  obsRows.forEach(o=> obsByDni[o.dni] = o.observacion);
+  const conObs = tramites.filter(t=> obsByDni[t.dni]);
+  if(!conObs.length) return;
+  listEl.innerHTML = `
+    <div style="font-size:12.5px;font-weight:600;color:var(--ink);margin:16px 0 8px;">Observaciones registradas</div>
+    ${conObs.map(t=>`
+      <div class="dni-card" style="margin-bottom:8px;">
+        <div class="dname">${escapeHtml(t.nombre||'')}</div>
+        <div class="dmeta">DNI ${t.dni}${t.tipo_tramite? ' · '+escapeHtml(t.tipo_tramite):''}</div>
+        <div class="dobs-note"><b>Observación</b>${escapeHtml(obsByDni[t.dni])}</div>
+      </div>`).join('')}`;
 }
 
 // ============ PUBLIC LOOKUP (un solo link + código, con municipio precargado opcional) ============
@@ -368,11 +392,13 @@ async function renderLookup(){
       body: `${rec.municipio} entró a consultar su cupo.`
     }).catch(()=>{});
     app.innerHTML = `<div class="public-hero">
+        <button id="btn-salir" class="back-link" style="float:right;margin-top:-4px;">Salir ✕</button>
         <div class="isa-big">♿</div>
         <h2>Cupo de pases</h2>
         <p>Consulta de disponibilidad para presentar constancias</p>
       </div>
       <div id="public-body" style="margin-top:20px;"></div>`;
+    document.getElementById('btn-salir').onclick = renderLookup;
     const resultBody = document.getElementById('public-body');
     renderTicket(resultBody, rec);
     const back = document.createElement('button');
@@ -711,7 +737,11 @@ async function guardarDniObs(dni, nombre){
 
 async function quitarDniObs(dni){
   if(!confirm('¿Quitar esta observación?')) return;
-  await sb.from('tramite_observaciones').delete().eq('dni', dni);
+  const { error } = await sb.from('tramite_observaciones').delete().eq('dni', dni);
+  if(error){
+    alert('No se pudo quitar la observación.\n\nDetalle: ' + error.message);
+    return;
+  }
   delete dniObsCache[dni];
   buscarDniEnModal();
 }
