@@ -317,9 +317,10 @@ function renderTicket(body, data){
 
 async function cargarObsDelMunicipio(nombreMunicipio){
   const listEl = document.getElementById('obs-personas-list');
-  const { data: tramites, error } = await sb.from('tramites')
-    .select('dni,nombre,tipo_tramite').eq('institucion', nombreMunicipio);
-  if(error || !tramites || !tramites.length) return;
+  const { data: tramitesRaw, error } = await sb.from('tramites')
+    .select('dni,nombre,tipo_tramite,fecha_tramite').eq('institucion', nombreMunicipio);
+  if(error || !tramitesRaw || !tramitesRaw.length) return;
+  const tramites = dedupePorDniUltimoTramite(tramitesRaw);
   const dnis = tramites.map(t=>t.dni);
   const { data: obsRows } = await sb.from('tramite_observaciones').select('dni,observacion').in('dni', dnis);
   if(!obsRows || !obsRows.length) return;
@@ -659,6 +660,18 @@ function renderList(filtro){
 function escapeHtml(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function escapeAttr(s){return String(s).replace(/'/g,'&#39;').replace(/"/g,'&quot;');}
 
+function dedupePorDniUltimoTramite(tramites){
+  const porDni = {};
+  (tramites||[]).forEach(t=>{
+    const actual = porDni[t.dni];
+    if(!actual) { porDni[t.dni] = t; return; }
+    const fA = actual.fecha_tramite ? new Date(actual.fecha_tramite).getTime() : 0;
+    const fN = t.fecha_tramite ? new Date(t.fecha_tramite).getTime() : 0;
+    if(fN >= fA) porDni[t.dni] = t;
+  });
+  return Object.values(porDni);
+}
+
 let dniObsCache = {};
 
 async function buscarDniEnModal(){
@@ -666,13 +679,14 @@ async function buscarDniEnModal(){
   const resultsEl = document.getElementById('dni-search-results');
   if(!dni){ resultsEl.innerHTML = ''; return; }
   resultsEl.innerHTML = '<p style="font-size:12.5px;color:var(--ink-soft);">Buscando...</p>';
-  const { data: tramites, error } = await sb.from('tramites')
+  const { data: tramitesRaw, error } = await sb.from('tramites')
     .select('dni,nombre,fecha_tramite,tipo_tramite,institucion')
-    .ilike('dni', `%${dni}%`).limit(8);
-  if(error || !tramites || !tramites.length){
+    .ilike('dni', `%${dni}%`).limit(20);
+  if(error || !tramitesRaw || !tramitesRaw.length){
     resultsEl.innerHTML = '<p style="font-size:12.5px;color:var(--ink-soft);">Sin resultados para ese DNI.</p>';
     return;
   }
+  const tramites = dedupePorDniUltimoTramite(tramitesRaw);
   const dnis = tramites.map(t=>t.dni);
   const { data: obsRows } = await sb.from('tramite_observaciones').select('dni,nombre,observacion').in('dni', dnis);
   dniObsCache = {};
